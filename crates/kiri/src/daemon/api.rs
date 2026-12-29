@@ -798,6 +798,20 @@ fn hvf_amd64_pull_hint_for(backend: &str, wanted: &Platform, platforms: &[String
     }
 }
 
+fn hvf_amd64_create_warning(backend: impl FnOnce() -> &'static str, platform: &str) -> Option<&'static str> {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return None;
+    }
+    hvf_amd64_create_warning_for(backend, platform)
+}
+
+fn hvf_amd64_create_warning_for(backend: impl FnOnce() -> &'static str, platform: &str) -> Option<&'static str> {
+    let amd64 = platform == "linux/amd64" || platform.starts_with("linux/amd64/");
+    (amd64 && backend() == "hvf").then_some(
+        "this linux/amd64 image may fail with `exec format error`. Apple Silicon amd64 emulation requires Rosetta on the vz backend: run `kiri vm set --vmm vz && kiri engine restart`",
+    )
+}
+
 /// The kernel containers run on, as `uname -r` prints it. On Linux (native
 /// and WSL 2) the engine runs straight on the host kernel, so that is read;
 /// on macOS it is Kiri's own guest kernel in the VM.
@@ -5271,6 +5285,7 @@ fn create_inner(req: &Request, engine: &Engine, caller: &Caller, record_wsl_dist
             return Err(Error::NotFound(format!("No such image: {image_name} for {raw_p}")));
         }
     }
+    warnings.extend(hvf_amd64_create_warning(|| engine.vmm_backend(), &image.platform));
     // The image's own config, for what Kiri's image model does not keep.
     let image_cfg = image_config_json(engine, &image.config_digest);
     // Checked before mounts, which may create volumes.
@@ -14581,6 +14596,40 @@ mod ps_port_filter_tests {
         .unwrap();
         assert_eq!(upgraded, vec![format!("{}\t/var/run/docker.sock\t", super::super::binds::VM_ENGINE_SOCK)]);
 
+        drop(engine);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creating_an_amd64_container_on_hvf_warns_how_to_run_it() {
+        let warns = |backend: &'static str, platform: &str| super::hvf_amd64_create_warning_for(|| backend, platform).is_some();
+        assert!(warns("hvf", "linux/amd64"));
+        assert!(warns("hvf", "linux/amd64/v2"));
+        assert!(!warns("hvf", "linux/arm64"));
+        assert!(!warns("hvf", "linux/arm64/v8"));
+        assert!(!warns("vz", "linux/amd64"));
+        assert!(super::hvf_amd64_create_warning_for(|| panic!("an arm64 image must not look up the backend"), "linux/arm64").is_none());
+        assert!(super::hvf_amd64_create_warning_for(|| "hvf", "linux/amd64").unwrap().contains("kiri vm set --vmm vz && kiri engine restart"));
+
+        let dir = std::env::temp_dir().join(format!("kiri-amd64-hvf-{}-{}", std::process::id(), super::super::engine::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = super::super::engine::boot_without_vm(&dir);
+        engine.skip_prepare_layers_for_test();
+        for arch in ["amd64", "arm64"] {
+            if super::intel_mac_refusal("probe", &[format!("linux/{arch}")]).is_some() {
+                continue;
+            }
+            let cfg = json!({"created": "2026-01-01T00:00:00Z", "architecture": arch, "os": "linux", "config": {"Cmd": ["true"]}});
+            let mut w = engine.store.ingest().unwrap();
+            std::io::Write::write_all(&mut w, &serde_json::to_vec(&cfg).unwrap()).unwrap();
+            let (digest, _) = w.finish().unwrap();
+            let name = format!("probe-{arch}:1");
+            engine.store.put_image(kiri_image::archive::from_config(name.clone(), &digest, &cfg, Vec::new())).unwrap();
+            let req = Request::internal("POST", "/containers/create", &[("name", arch)], serde_json::to_vec(&json!({"Image": name})).unwrap());
+            let created = super::create(&req, &engine).unwrap();
+            let expected: Vec<&str> = super::hvf_amd64_create_warning(|| engine.vmm_backend(), &format!("linux/{arch}")).into_iter().collect();
+            assert_eq!(created["Warnings"], json!(expected), "{arch}");
+        }
         drop(engine);
         let _ = std::fs::remove_dir_all(&dir);
     }

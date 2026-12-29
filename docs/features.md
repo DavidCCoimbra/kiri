@@ -151,7 +151,8 @@ the Mac supports it. It selects `vz` on Intel Macs, on macOS versions earlier th
 | Fast cores setting | Supported | No effect |
 
 **To run amd64 containers on Apple silicon, use the `vz` backend with Rosetta
-installed.** Under `hvf`, an amd64 container fails with `exec format error`:
+installed.** Under `hvf`, creating an amd64 container prints a warning, and it fails
+with `exec format error`:
 
 ```sh
 softwareupdate --install-rosetta
