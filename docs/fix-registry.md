@@ -13,6 +13,12 @@ A log of every merged bug fix in Kiri, newest first, together with any later bug
 
 ## Fixes
 
+### #1724 Engine: creating an amd64 container under `hvf` warns that it needs `vz` (unreleased)
+- Fixes: #1677 (an amd64 container under `hvf` was created without a warning and then failed with a bare `exec format error`; the create response now carries a warning with the command that switches to `vz`)
+- Caused: none known
+- Caused by: -
+- Check: `crates/kiri/src/daemon/api.rs::creating_an_amd64_container_on_hvf_warns_how_to_run_it`
+
 ### #1693 UI: sidebar and Settings, Compose, pods and Kubernetes each have their own icon (unreleased)
 - Fixes: no issue (Compose and Images both had the layers icon, so the folded sidebar showed the same icon twice; Settings > Kubernetes and the page that starts Kubernetes borrowed the pods' hexagon. Compose has its own icon everywhere a project shows, a pod is a box in Kubernetes' shape, and Kubernetes has its logo)
 - Caused: none known
